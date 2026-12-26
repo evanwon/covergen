@@ -34,6 +34,12 @@ pip install -r requirements.txt
 # Generate a collage
 python -m covergen generate <input.csv> --year 2024 -o output.png
 
+# Whole covers sized by page count (or --layout rows for full, uncropped rows)
+python -m covergen generate <input.csv> --year 2024 -o output.png --layout pages
+
+# Run the tests
+python -m unittest discover tests
+
 # Generate with styling
 python -m covergen generate <input.csv> --year 2024 -o output.png --background "#1a1a2e" --columns 7
 
@@ -70,5 +76,6 @@ Covers are cached in `covers_cache/` (gitignored). Images smaller than 200x200px
 - Default width: 1440px (matches Ghost blog theme)
 - Default columns: 7
 - Book cover aspect ratio: 2:3 (width:height)
-- Height auto-calculated based on book count
+- Height auto-calculated: from the book count in the `grid` layout, and near 1.75:1 in `rows` and `pages`
+- Only `grid` crops covers
 - Format auto-detected from extension: `.jpg`/`.jpeg` saves as JPEG (quality 90), otherwise PNG

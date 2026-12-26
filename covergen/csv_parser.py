@@ -14,6 +14,7 @@ class Book:
     isbn: Optional[str]
     isbn13: Optional[str]
     date_read: Optional[str]
+    pages: Optional[int] = None
 
     @property
     def best_isbn(self) -> Optional[str]:
@@ -35,6 +36,14 @@ class Book:
         return cleaned
 
 
+def _parse_pages(value: Optional[str]) -> Optional[int]:
+    """Goodreads leaves the page count empty (or 0) for some editions."""
+    try:
+        return int(value) or None
+    except (TypeError, ValueError):
+        return None
+
+
 def parse_goodreads_csv(
     filepath: Path,
     year: Optional[int] = None
@@ -47,7 +56,7 @@ def parse_goodreads_csv(
         year: Optional year to filter by (based on Date Read)
 
     Returns:
-        List of Book objects
+        List of Book objects, in the order they were finished
     """
     books = []
 
@@ -61,6 +70,7 @@ def parse_goodreads_csv(
                 isbn=row.get('ISBN', ''),
                 isbn13=row.get('ISBN13', ''),
                 date_read=row.get('Date Read', ''),
+                pages=_parse_pages(row.get('Number of Pages')),
             )
 
             # Filter by year if specified
@@ -77,4 +87,7 @@ def parse_goodreads_csv(
 
             books.append(book)
 
+    # Oldest first, so a collage reads in the order the books were finished.
+    # YYYY/MM/DD sorts as text; undated books go last.
+    books.sort(key=lambda b: b.date_read or '9999')
     return books

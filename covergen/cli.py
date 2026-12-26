@@ -37,8 +37,13 @@ def cli(ctx):
               help='Image width in pixels')
 @click.option('--height', type=int, default=None,
               help='Image height in pixels (auto-calculated if omitted)')
-@click.option('--columns', type=int, default=7,
-              help='Number of columns in the grid')
+@click.option('--layout', type=click.Choice(['grid', 'rows', 'pages']), default='grid',
+              help='grid: equal boxes, crops covers. rows: whole covers, every row full. '
+                   'pages: whole covers, sized by page count')
+@click.option('--columns', type=click.IntRange(min=1), default=7,
+              help='Number of columns (grid layout)')
+@click.option('--rows', type=click.IntRange(min=1), default=None,
+              help='Number of rows (rows and pages layouts; chosen automatically if omitted)')
 @click.option('--padding', type=int, default=20,
               help='Padding between covers in pixels')
 @click.option('--margin', type=int, default=40,
@@ -59,7 +64,9 @@ def main(
     year: Optional[int],
     width: int,
     height: Optional[int],
+    layout: str,
     columns: int,
+    rows: Optional[int],
     padding: int,
     margin: int,
     background: str,
@@ -111,7 +118,9 @@ def main(
     config = CollageConfig(
         width=width,
         height=height,
+        layout=layout,
         columns=columns,
+        rows=rows,
         padding=padding,
         margin=margin,
         background=background,

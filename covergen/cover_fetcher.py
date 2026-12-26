@@ -316,16 +316,17 @@ def fetch_covers_for_books(
         progress_callback: Optional callback(completed, total) for progress
 
     Returns:
-        List of (Book, cover_path) tuples. cover_path is None if not found.
+        List of (Book, cover_path) tuples, in the order of `books`.
+        cover_path is None if not found.
     """
-    results = []
+    covers: list[Optional[Path]] = [None] * len(books)
     total = len(books)
     completed = 0
 
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         # Submit all fetch tasks
-        future_to_book = {}
-        for book in books:
+        future_to_index = {}
+        for index, book in enumerate(books):
             future = executor.submit(
                 fetch_cover,
                 cache_dir,
@@ -333,19 +334,17 @@ def fetch_covers_for_books(
                 title=book.title,
                 author=book.author
             )
-            future_to_book[future] = book
+            future_to_index[future] = index
 
         # Collect results as they complete
-        for future in as_completed(future_to_book):
-            book = future_to_book[future]
+        for future in as_completed(future_to_index):
             try:
-                cover_path = future.result()
-                results.append((book, cover_path))
+                covers[future_to_index[future]] = future.result()
             except Exception:
-                results.append((book, None))
+                pass  # Stays None, which is drawn as a placeholder
 
             completed += 1
             if progress_callback:
                 progress_callback(completed, total)
 
-    return results
+    return list(zip(books, covers))

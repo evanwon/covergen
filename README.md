@@ -35,6 +35,20 @@ python -m covergen generate goodreads_library_export.csv --year 2024 -o 2024-rea
   --background "#1a1a2e"
 ```
 
+### Layouts
+
+| `--layout` | What it does |
+|------------|--------------|
+| `grid` | Equal 2:3 boxes in `--columns` columns. Covers of another shape are cropped to fit. |
+| `rows` | Every cover whole, in rows that all fill the width, so there is no gap at the end. |
+| `pages` | Every cover whole, standing on shelves, with an area in proportion to its page count. |
+
+Covers are in the order the books were finished. `rows` and `pages` choose how many rows make a wide feature image; `--rows` overrides that.
+
+```bash
+python -m covergen generate goodreads_library_export.csv --year 2025 -o 2025-reading.jpg --layout pages --padding 40
+```
+
 ### All Options
 
 | Option | Description | Default |
@@ -43,7 +57,9 @@ python -m covergen generate goodreads_library_export.csv --year 2024 -o 2024-rea
 | `-o, --output` | Output image path | `collage.png` |
 | `--width` | Image width in pixels | `1440` |
 | `--height` | Image height (auto if omitted) | auto |
-| `--columns` | Number of columns | `7` |
+| `--layout` | `grid`, `rows` or `pages` | `grid` |
+| `--columns` | Number of columns (`grid`) | `7` |
+| `--rows` | Number of rows (`rows`, `pages`) | automatic |
 | `--padding` | Padding between covers (px) | `20` |
 | `--margin` | Outer margin (px) | `40` |
 | `--background` | Background color (hex) | `#ffffff` |

@@ -27,10 +27,15 @@ class CollageConfig:
     title_color: str = "#000000"
     title_position: str = "top"  # "top" or "bottom"
     title_size: int = 48
+    layout: str = "grid"  # "grid", "rows" or "pages"
+    rows: Optional[int] = None  # For "rows" and "pages"; chosen automatically if None
 
 
 # Standard book cover aspect ratio (width:height)
 BOOK_ASPECT_RATIO = 2 / 3
+
+# Shape to aim for when the number of rows is chosen automatically
+BANNER_ASPECT_RATIO = 1.75
 
 
 def hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
@@ -110,6 +115,108 @@ def create_placeholder(
     return placeholder
 
 
+Box = tuple[int, int, int, int]  # x, y, width, height
+
+
+def grid_layout(count: int, width: int, columns: int, padding: int) -> list[Box]:
+    """Equal 2:3 boxes in columns. Covers of another shape are cropped to fit."""
+    cover_width = (width - (columns - 1) * padding) // columns
+    cover_height = int(cover_width / BOOK_ASPECT_RATIO)
+    return [
+        ((i % columns) * (cover_width + padding), (i // columns) * (cover_height + padding), cover_width, cover_height)
+        for i in range(count)
+    ]
+
+
+def split_evenly(weights: list[float], rows: int) -> list[range]:
+    """Split a sequence into runs, keeping its order, so that the heaviest run is as light as possible."""
+    count = len(weights)
+    sums = [0.0]
+    for weight in weights:
+        sums.append(sums[-1] + weight)
+    # best[r][n]: (sum of squared run weights, start of the last run) for the first n items in r runs
+    best = [[(math.inf, 0)] * (count + 1) for _ in range(rows + 1)]
+    best[0][0] = (0.0, 0)
+    for r in range(1, rows + 1):
+        for n in range(r, count + 1):
+            best[r][n] = min((best[r - 1][start][0] + (sums[n] - sums[start]) ** 2, start) for start in range(r - 1, n))
+    runs, end = [], count
+    for r in range(rows, 0, -1):
+        start = best[r][end][1]
+        runs.append(range(start, end))
+        end = start
+    return runs[::-1]
+
+
+def rows_layout(sizes: list[tuple[int, int]], width: int, padding: int, rows: Optional[int] = None) -> list[Box]:
+    """Rows that all fill the width, with every cover whole and in its own shape."""
+    ratios = [w / h for w, h in sizes]
+
+    def layout(row_count: int) -> list[Box]:
+        boxes: list[Box] = []
+        y = 0
+        for run in split_evenly(ratios, row_count):
+            height = (width - (len(run) - 1) * padding) / sum(ratios[i] for i in run)
+            x = 0.0
+            for i in run:
+                # Round the edges rather than the widths, so the last cover ends exactly at the margin
+                left, right = round(x), round(x + ratios[i] * height)
+                boxes.append((left, y, right - left, round(height)))
+                x += ratios[i] * height + padding
+            y += round(height) + padding
+        return boxes
+
+    return layout(min(rows, len(sizes))) if rows else _nearest_to_banner(layout, len(sizes), width)
+
+
+def pages_layout(
+    sizes: list[tuple[int, int]],
+    pages: list[Optional[int]],
+    width: int,
+    padding: int,
+    rows: Optional[int] = None
+) -> list[Box]:
+    """
+    Covers standing on shelves, each with an area in proportion to its page count.
+
+    A book without a page count is drawn at the median size.
+    """
+    known = sorted(p for p in pages if p)
+    median = known[len(known) // 2] if known else 1
+    ratios = [w / h for w, h in sizes]
+    # area = w * h = page count, so h = sqrt(pages / ratio), before scaling to fit
+    heights = [math.sqrt((p or median) / ratio) for p, ratio in zip(pages, ratios)]
+    widths = [h * ratio for h, ratio in zip(heights, ratios)]
+
+    def layout(row_count: int) -> list[Box]:
+        runs = split_evenly(widths, row_count)
+        # One scale for every shelf, or areas could not be compared; the fullest shelf sets it
+        scale = min((width - (len(run) - 1) * padding) / sum(widths[i] for i in run) for run in runs)
+        boxes: list[Box] = []
+        y = 0
+        for run in runs:
+            shelf = round(max(heights[i] for i in run) * scale)
+            spare = width - sum(widths[i] for i in run) * scale
+            gap = spare / (len(run) - 1) if len(run) > 1 else 0
+            x = 0.0 if len(run) > 1 else spare / 2
+            for i in run:
+                w, h = round(widths[i] * scale), round(heights[i] * scale)
+                boxes.append((round(x), y + shelf - h, w, h))
+                x += widths[i] * scale + gap
+            y += shelf + padding
+        return boxes
+
+    return layout(min(rows, len(sizes))) if rows else _nearest_to_banner(layout, len(sizes), width)
+
+
+def _nearest_to_banner(layout, count: int, width: int) -> list[Box]:
+    """The layout, over all row counts, whose shape is closest to a blog's wide feature image."""
+    def distance(boxes: list[Box]) -> float:
+        return abs(math.log(width / max(y + h for _, y, _, h in boxes) / BANNER_ASPECT_RATIO))
+
+    return min((layout(rows) for rows in range(1, count + 1)), key=distance)
+
+
 def generate_collage(
     books_with_covers: list[tuple[Book, Optional[Path]]],
     config: CollageConfig,
@@ -130,60 +237,58 @@ def generate_collage(
     if not books_with_covers:
         raise ValueError("No books provided")
 
-    # Calculate dimensions
-    num_books = len(books_with_covers)
-    num_rows = math.ceil(num_books / config.columns)
-
-    # Calculate cover dimensions
-    available_width = config.width - (2 * config.margin) - ((config.columns - 1) * config.padding)
-    cover_width = available_width // config.columns
-    cover_height = int(cover_width / BOOK_ASPECT_RATIO)
-
-    # Calculate title space if needed
-    title_space = 0
-    if config.title:
-        title_space = config.title_size + config.margin
-
-    # Calculate total height
-    if config.height:
-        total_height = config.height
-    else:
-        grid_height = (num_rows * cover_height) + ((num_rows - 1) * config.padding)
-        total_height = grid_height + (2 * config.margin) + title_space
-
-    # Create canvas
     bg_color = hex_to_rgb(config.background)
-    canvas = Image.new('RGB', (config.width, total_height), bg_color)
 
-    # Calculate starting Y position based on title position
-    if config.title and config.title_position == "top":
-        grid_start_y = config.margin + title_space
-    else:
-        grid_start_y = config.margin
-
-    # Place covers
+    # Load the covers. A placeholder stands in for one that is missing or broken.
     failed_to_load: list[Book] = []
-    for idx, (book, cover_path) in enumerate(books_with_covers):
-        row = idx // config.columns
-        col = idx % config.columns
-
-        x = config.margin + (col * (cover_width + config.padding))
-        y = grid_start_y + (row * (cover_height + config.padding))
-
+    images: list[Image.Image] = []
+    for book, cover_path in books_with_covers:
+        image = None
         if cover_path is not None:
             try:
                 with Image.open(cover_path) as cover:
-                    # Resize cover maintaining aspect ratio, then crop to fit
-                    cover_resized = resize_and_crop(cover, cover_width, cover_height)
-                    canvas.paste(cover_resized, (x, y))
-                continue
+                    image = cover.convert('RGB')
             except Exception:
                 # Track books where image file exists but failed to load
                 failed_to_load.append(book)
+        images.append(image or create_placeholder(book, 400, 600, bg_color))
 
-        # Create placeholder with book info
-        placeholder = create_placeholder(book, cover_width, cover_height, bg_color)
-        canvas.paste(placeholder, (x, y))
+    # Work out where each cover goes, as (x, y, width, height) from the top left of the first
+    sizes = [image.size for image in images]
+    inner_width = config.width - (2 * config.margin)
+    if config.layout == "grid":
+        boxes = grid_layout(len(images), inner_width, config.columns, config.padding)
+    elif config.layout == "rows":
+        boxes = rows_layout(sizes, inner_width, config.padding, config.rows)
+    elif config.layout == "pages":
+        pages = [book.pages for book, _ in books_with_covers]
+        boxes = pages_layout(sizes, pages, inner_width, config.padding, config.rows)
+    else:
+        raise ValueError(f"Unknown layout: {config.layout}")
+
+    # Calculate title space if needed
+    title_space = config.title_size + config.margin if config.title else 0
+
+    if config.height:
+        total_height = config.height
+    else:
+        content_height = max(y + height for _, y, _, height in boxes)
+        total_height = content_height + (2 * config.margin) + title_space
+
+    canvas = Image.new('RGB', (config.width, total_height), bg_color)
+
+    top = config.margin + (title_space if config.title_position == "top" else 0)
+    for image, (x, y, width, height) in zip(images, boxes):
+        # Only the grid makes covers a shape that isn't their own
+        canvas.paste(resize_and_crop(image, width, height), (config.margin + x, top + y))
+
+    if config.layout == "pages":
+        # A line under each row, so that covers of different heights look like books on a shelf
+        light = sum(bg_color) > 382
+        shelf_color = tuple(max(0, c - 50) if light else min(255, c + 50) for c in bg_color)
+        draw = ImageDraw.Draw(canvas)
+        for shelf in {y + height for _, y, _, height in boxes}:
+            draw.rectangle((config.margin, top + shelf, config.width - config.margin - 1, top + shelf + 3), fill=shelf_color)
 
     # Add title if specified
     if config.title:
